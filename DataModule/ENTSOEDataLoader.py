@@ -109,12 +109,18 @@ class ENTSOEDataLoader:
             client = EntsoePandasClient(api_key=self.API_Key)
 
             # Launch query
+            # Load query
             load = client.query_load(self.bidding_zones[bz]["code"], start=pd.Timestamp(self.start_date, tz="Europe/Brussels"),
                                      end=pd.Timestamp(self.end_date, tz="Europe/Brussels"))
-            load_forecast = client.query_load_forecast(self.bidding_zones[bz]["code"], start=pd.Timestamp(self.start_date, tz="Europe/Brussels"), end=pd.Timestamp(self.end_date, tz="Europe/Brussels"))
+            # DAM Prices query
             dam_prices = client.query_day_ahead_prices(self.bidding_zones[bz]["code"], start=pd.Timestamp(self.start_date, tz="Europe/Brussels"), end=pd.Timestamp(self.end_date, tz="Europe/Brussels"))
-            # Concate to process everything together
-            aggregate_data = pd.concat([load, load_forecast, dam_prices], axis=1)
+            # Forecasts query
+            load_forecast = client.query_load_forecast(self.bidding_zones[bz]["code"], start=pd.Timestamp(self.start_date, tz="Europe/Brussels"), end=pd.Timestamp(self.end_date, tz="Europe/Brussels"))
+            solar_wind_forecast = client.query_wind_and_solar_forecast(self.bidding_zones[bz]["code"], start=pd.Timestamp(self.start_date, tz="Europe/Brussels"), end=pd.Timestamp(self.end_date, tz="Europe/Brussels"))
+            # Rename forecast
+            solar_wind_forecast = solar_wind_forecast.rename(columns = {c : c + "_forecast" for c in solar_wind_forecast.columns})
+            # Concatenate to process everything together
+            aggregate_data = pd.concat([load, dam_prices, load_forecast, solar_wind_forecast], axis=1)
             aggregate_data = aggregate_data.rename(columns={0: "DAM Price"})
 
             # Add other data on time zones
@@ -140,8 +146,8 @@ class ENTSOEDataLoader:
 
     def downloadENTSOEData(self, n_points=1, geometry=True):
 
-        gen_data = self.downloadENTSOEGenerationData(geometry=geometry)
         load_data = self.downloadENTSOEPriceLoadData(geometry=geometry)
+        gen_data = self.downloadENTSOEGenerationData(geometry=geometry)
 
         merge_cols = ["Date", "zone", "short_code", "code", "map_code"]
         if geometry:

@@ -64,10 +64,25 @@ class DataModule:
         print("DATA MODULE - BACKUP - File created. Rows: " + str(rows_ex) + ", first date: " + start_date_ex + ", last date: " + end_date_ex + ".")
 
     # Method to read data from table
-    def loadDataFromTable (self, tableName):
+    def loadDataFromTable (self, tableName, start_date=None, end_date=None, date_col=None):
 
-        query = 'SELECT * FROM public."' + tableName + '"'
-        dataframe = pd.read_sql(query, self.engine)
+        params = None
+        if ((start_date is not None) & (end_date is None)) | ((start_date is None) & (end_date is not None)):
+            raise Exception("ERROR: Must specify both start and end date.")
+        elif (start_date is None) & (end_date is None):
+            query = text(f"""
+                SELECT *
+                FROM public."{tableName}"
+                """)
+        else:
+            query = text(f"""
+                SELECT *
+                FROM public."{tableName}"
+                WHERE "Date" >= :start_date
+                AND "Date" < :end_date
+            """)
+            params = {'start_date': start_date, 'end_date': end_date}
+        dataframe = pd.read_sql(query, self.engine, params=params if params is not None else None)
 
         return dataframe
 
