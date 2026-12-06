@@ -4,6 +4,7 @@ Module to handle tensors from tabular data
 
 from DataModule import DataModule as data
 import numpy as np
+import pandas as pd
 
 class TensorService:
 
@@ -119,7 +120,12 @@ class TensorService:
         print("SQL DATA - reading...")
         interconnectors = data.DataModule().loadDataFromTable(tableName="ENTSOE_Interconnectors", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
         generation = self.aggregateENTSOEGenerationData()
-        #weather = data.DataModule().loadDataFromTable(tableName="hourly_weather", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
+        weather = data.DataModule().loadDataFromTable(tableName="hourly_weather", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
+        markets = data.DataModule().loadDataFromTable(tableName="public_commodity_markets", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
+
+        # Resample weather (from 1h to 15min)
+        weather = weather.drop_duplicates(subset=["Date", "zone"]).reset_index(drop=True)
+        weather = weather.set_index("Date").resample("15min").bfill().ffill()
 
         print("SQL DATA - processing...")
         # 1. Interconnectors - Create Imports and Exports from raw data
@@ -142,6 +148,9 @@ class TensorService:
             # 1.3. Insert Exports and Imports into the Generation
             generation_by_zone["Exports"] = out_.sum(axis=1)
             generation_by_zone["Imports"] = in_.sum(axis=1)
+            # 1.4. Now, filter weather for bidding zone and add it to the general tensor
+            weather_by_zone = weather[weather["zone"] == z]
+            generation_by_zone = pd.concat([generation_by_zone, weather_by_zone], axis=1)
             feature_tensor.append(np.array(generation_by_zone))
         print("SQL DATA - stacking...")
         feature_tensor = np.stack(feature_tensor, axis=0)

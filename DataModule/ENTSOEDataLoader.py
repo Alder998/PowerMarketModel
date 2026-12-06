@@ -130,7 +130,7 @@ class ENTSOEDataLoader:
             aggregate_data["map_code"] = self.bidding_zones[bz]["map_code"]
 
             # Append
-            print("ENTSO-E DATA LOADER - Processed Load, DAM Prices for : " + bz + " - " + str(i + 1) + " out of " + str(len(self.bidding_zones.keys())) + ". Last date: " + datetime.strftime(pd.to_datetime(aggregate_data.index).max(), "%Y-%m-%d") + ".")
+            print("ENTSO-E DATA LOADER - Processed Load, DAM Prices, Forecasts for : " + bz + " - " + str(i + 1) + " out of " + str(len(self.bidding_zones.keys())) + ". Last date: " + datetime.strftime(pd.to_datetime(aggregate_data.index).max(), "%Y-%m-%d") + ".")
             aggregate_load_data.append(aggregate_data)
 
         aggregate_load_data = pd.concat([df for df in aggregate_load_data], axis=0)
@@ -206,13 +206,48 @@ class ENTSOEDataLoader:
 
         return aggregate_entsoe_zones_final
 
+    def downloadENTSOECapacityData(self):
+
+        aggregate_capacity_data = []
+        for i, bz in enumerate(self.bidding_zones):
+            client = EntsoePandasClient(api_key=self.API_Key)
+
+            # Launch query
+            # Installed capacity (per-technology)
+            try:
+                installed_capacity = client.query_installed_generation_capacity(self.bidding_zones[bz]["code"], start=pd.Timestamp(self.start_date, tz="Europe/Brussels"),
+                                                                                end=pd.Timestamp(self.end_date, tz="Europe/Brussels"))
+                # Add other data on time zones
+                installed_capacity["zone"] = bz
+                installed_capacity["short_code"] = self.bidding_zones[bz]["short_code"]
+                installed_capacity["code"] = self.bidding_zones[bz]["code"]
+                installed_capacity["map_code"] = self.bidding_zones[bz]["map_code"]
+            except:
+                print("ENTSO-E DATA LOADER - No Capacity data available for (selected dates) for bidding zone: " + bz + ".")
+
+            # Append
+            print("ENTSO-E DATA LOADER - Processed Installed Capacity for : " + bz + " - " + str(i + 1) + " out of " + str(len(self.bidding_zones.keys())) + ". Last update: " + datetime.strftime(pd.to_datetime(installed_capacity.index).max(), "%Y-%m-%d") + ".")
+            aggregate_capacity_data.append(installed_capacity)
+
+        aggregate_capacity_data = pd.concat([df for df in aggregate_capacity_data], axis=0)
+        aggregate_capacity_data = aggregate_capacity_data.reset_index()
+        aggregate_capacity_data = aggregate_capacity_data.rename(columns={"index": "Date"})
+
+        return aggregate_capacity_data
+
     # Method to store thet ENTSO-E data on DB
     def downloadAndSaveENTSOEData (self, table_name, date_col, geometry):
 
         # Load
-        pandas_dataframe = self.downloadENTSOEData(geometry=geometry)
+        gen_prices = self.downloadENTSOEData(geometry=geometry)
         # Save or Update
-        dm.DataModule().createOrUpdate(pandas_dataframe=pandas_dataframe, tableName=table_name, date_col=date_col)
+        dm.DataModule().createOrUpdate(pandas_dataframe=gen_prices, tableName=table_name, date_col=date_col)
+
+    def downloadAndSaveENTSOECapacityData (self, table_name, date_col):
+
+        # Capacity
+        capacity = self.downloadENTSOECapacityData()
+        dm.DataModule().createOrUpdate(pandas_dataframe=capacity, tableName=table_name, date_col=date_col)
 
     # Method to get and handle Interconnectors' flow
     def getInterconnectorFlows (self):
