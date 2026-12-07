@@ -117,17 +117,13 @@ class TensorService:
     def read_source (self):
 
         # 0. Load from SQL
-        print("SQL DATA - reading...")
+        print("SQL DATA - reading interconnectors, generation, weather, markets...")
         interconnectors = data.DataModule().loadDataFromTable(tableName="ENTSOE_Interconnectors", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
         generation = self.aggregateENTSOEGenerationData()
         weather = data.DataModule().loadDataFromTable(tableName="hourly_weather", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
         markets = data.DataModule().loadDataFromTable(tableName="public_commodity_markets", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
 
-        # Resample weather (from 1h to 15min)
-        weather = weather.drop_duplicates(subset=["Date", "zone"]).reset_index(drop=True)
-        weather = weather.set_index("Date").resample("15min").bfill().ffill()
-
-        print("SQL DATA - processing...")
+        print("SQL DATA - processing by zone...")
         # 1. Interconnectors - Create Imports and Exports from raw data
         feature_tensor = []
         for z in generation["zone"].unique():
@@ -141,17 +137,30 @@ class TensorService:
             in_.columns = in_.columns.get_level_values(1)
             # 1.2. Filter generation by bidding zone + uniform index
             generation_by_zone = generation[generation["zone"] == z].drop_duplicates(subset="Date").reset_index(drop=True)
-            # 1.2.1. Uniform index
-            all_dates = generation["Date"].unique()
-            generation_by_zone = generation_by_zone.set_index("Date").reindex(index=all_dates).reset_index()
-            generation_by_zone = generation_by_zone.copy().ffill().bfill()
+            generation_by_zone = generation_by_zone.set_index("Date")
             # 1.3. Insert Exports and Imports into the Generation
             generation_by_zone["Exports"] = out_.sum(axis=1)
             generation_by_zone["Imports"] = in_.sum(axis=1)
             # 1.4. Now, filter weather for bidding zone and add it to the general tensor
             weather_by_zone = weather[weather["zone"] == z]
+            # 1.4.1. Resample weather (after dropping duplicates)
+            weather_by_zone = weather_by_zone.drop_duplicates(subset=["Date"]).reset_index(drop=True)
+            weather_by_zone = weather_by_zone.set_index("Date").resample("15min").bfill().ffill()
+            # 1.4.2. Put it together with generation
             generation_by_zone = pd.concat([generation_by_zone, weather_by_zone], axis=1)
-            feature_tensor.append(np.array(generation_by_zone))
+            # 1.5. Add markets (same for every bidding zone)
+            generation_by_zone = pd.concat([generation_by_zone, markets.set_index("Date")], axis=1)
+            # 1.5.1. Uniform index to the generation one
+            all_dates = generation["Date"].unique()
+            generation_by_zone = generation_by_zone.reindex(index=all_dates)
+            generation_by_zone = generation_by_zone.copy().ffill().bfill()
+            # 1.6.2. Drop Unnecessary "index" columns if needed
+            if "index" in generation_by_zone.columns:
+                generation_by_zone = generation_by_zone.drop(columns="index")
+            # 1.6.3. Drop the area-specific identification columns (useless for model training)
+            generation_by_zone = generation_by_zone.drop(columns=['zone', 'short_code', 'code', 'map_code'])
+            # 1.6. Append
+            feature_tensor.append(np.array(generation_by_zone.dropna()))
         print("SQL DATA - stacking...")
         feature_tensor = np.stack(feature_tensor, axis=0)
         print("SQL DATA - tensor created. Resulting shape (bidding zones, observations, features):", feature_tensor.shape)
