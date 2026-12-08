@@ -77,7 +77,7 @@ class ENTSOEDataLoader:
             generation = generation.loc[:, ~generation.columns.duplicated()]
             # Merge the MultiIndex
             generation.columns = ["_".join([str(c) for c in col if c not in ("", None)]) for col in generation.columns]
-            generation = generation.fillna(0)
+            generation = generation.ffill().bfill()
 
             # Add zone codes to the data
             generation["zone"] = bz
@@ -90,7 +90,7 @@ class ENTSOEDataLoader:
             aggregate_generation.append(generation)
 
         aggregate_generation = pd.concat([df for df in aggregate_generation], axis=0)
-        aggregate_generation = aggregate_generation.fillna(0)
+        aggregate_generation = aggregate_generation.ffill().bfill()
         aggregate_generation = aggregate_generation.reset_index()
         aggregate_generation = aggregate_generation.rename(columns={"index": "Date"})
 
@@ -274,7 +274,7 @@ class ENTSOEDataLoader:
                 # It is needed to handle it as SQL
                 flows = pd.DataFrame(flows)
                 capacity = pd.DataFrame(capacity)
-                flows_data = pd.concat([capacity, flows], axis=1).fillna(0)
+                flows_data = pd.concat([capacity, flows], axis=1).ffill().bfill()
                 flows_data = flows_data.set_axis(["Interconnector_capacity", "Interconnector_flow"], axis=1).ffill()
                 flows_data["interconnector_name"] = self.interconnectors[item]["name"]
                 flows_data["country_code_from"] = self.interconnectors[item]["code_from"]
