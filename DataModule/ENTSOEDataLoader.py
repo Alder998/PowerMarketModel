@@ -57,6 +57,7 @@ class ENTSOEDataLoader:
 
     def downloadENTSOEGenerationData(self, geometry=True):
 
+        quarter_range = pd.date_range(start=self.start_date, end=self.end_date, freq="15min")
         aggregate_generation = []
         for i, bz in enumerate(self.bidding_zones):
             client = EntsoePandasClient(api_key=self.API_Key)
@@ -77,7 +78,10 @@ class ENTSOEDataLoader:
             generation = generation.loc[:, ~generation.columns.duplicated()]
             # Merge the MultiIndex
             generation.columns = ["_".join([str(c) for c in col if c not in ("", None)]) for col in generation.columns]
-            generation = generation.ffill().bfill()
+            # Handle 15 minutes index
+            generation.index = generation.index.tz_localize(None)
+            generation = generation[~generation.index.duplicated(keep='last')]
+            generation = generation.reindex(index=quarter_range).ffill()
 
             # Add zone codes to the data
             generation["zone"] = bz
@@ -90,7 +94,6 @@ class ENTSOEDataLoader:
             aggregate_generation.append(generation)
 
         aggregate_generation = pd.concat([df for df in aggregate_generation], axis=0)
-        aggregate_generation = aggregate_generation.ffill().bfill()
         aggregate_generation = aggregate_generation.reset_index()
         aggregate_generation = aggregate_generation.rename(columns={"index": "Date"})
 
@@ -104,6 +107,7 @@ class ENTSOEDataLoader:
 
     def downloadENTSOEPriceLoadData(self, geometry=True):
 
+        quarter_range = pd.date_range(start=self.start_date, end=self.end_date, freq="15min")
         aggregate_load_data = []
         for i, bz in enumerate(self.bidding_zones):
             client = EntsoePandasClient(api_key=self.API_Key)
@@ -122,6 +126,11 @@ class ENTSOEDataLoader:
             # Concatenate to process everything together
             aggregate_data = pd.concat([load, dam_prices, load_forecast, solar_wind_forecast], axis=1)
             aggregate_data = aggregate_data.rename(columns={0: "DAM Price"})
+
+            # Handle 15 minutes index
+            aggregate_data.index = aggregate_data.index.tz_localize(None)
+            aggregate_data = aggregate_data[~aggregate_data.index.duplicated(keep='last')]
+            aggregate_data = aggregate_data.reindex(index=quarter_range).ffill()
 
             # Add other data on time zones
             aggregate_data["zone"] = bz
@@ -257,7 +266,8 @@ class ENTSOEDataLoader:
 
         interconnectors = []
         for item in self.interconnectors:
-            print("INTERCONNECTORS - Processing Flows: " + self.interconnectors[item]["name"] + " - " + str(item) + " out of " + str(len(self.interconnectors)) + "...")
+            print("INTERCONNECTORS - Processing Flows: " + self.interconnectors[item]["name"] + " - " + str(int(item)+1) + " out of " + str(len(self.interconnectors)) + "...")
+            quarter_range = pd.date_range(start=self.start_date, end=self.end_date, freq="15min")
             try:
                 flows = client.query_crossborder_flows(country_code_from=self.interconnectors[item]["code_from"],
                                                        country_code_to=self.interconnectors[item]["code_to"],
@@ -274,8 +284,12 @@ class ENTSOEDataLoader:
                 # It is needed to handle it as SQL
                 flows = pd.DataFrame(flows)
                 capacity = pd.DataFrame(capacity)
-                flows_data = pd.concat([capacity, flows], axis=1).ffill().bfill()
-                flows_data = flows_data.set_axis(["Interconnector_capacity", "Interconnector_flow"], axis=1).ffill()
+                flows_data = pd.concat([capacity, flows], axis=1)
+                flows_data.index = flows_data.index.tz_localize(None)
+                flows_data = flows_data[~flows_data.index.duplicated(keep='last')]
+                flows_data = flows_data.reindex(index=quarter_range).ffill()
+
+                flows_data = flows_data.set_axis(["Interconnector_capacity", "Interconnector_flow"], axis=1)
                 flows_data["interconnector_name"] = self.interconnectors[item]["name"]
                 flows_data["country_code_from"] = self.interconnectors[item]["code_from"]
                 flows_data["country_code_to"] = self.interconnectors[item]["code_to"]
