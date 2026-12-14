@@ -155,8 +155,8 @@ class ENTSOEDataLoader:
 
     def downloadENTSOEData(self, n_points=1, geometry=True):
 
-        load_data = self.downloadENTSOEPriceLoadData(geometry=geometry)
         gen_data = self.downloadENTSOEGenerationData(geometry=geometry)
+        load_data = self.downloadENTSOEPriceLoadData(geometry=geometry)
 
         merge_cols = ["Date", "zone", "short_code", "code", "map_code"]
         if geometry:
