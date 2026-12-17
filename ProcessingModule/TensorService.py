@@ -125,9 +125,24 @@ class TensorService:
         weather = data.DataModule().loadDataFromTable(tableName="hourly_weather", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
         markets = data.DataModule().loadDataFromTable(tableName="public_commodity_markets", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
 
+        # 0.1. Add the features to the features list
+        feature_list = {"generation": [c for c in generation.columns if "_generation" in c],
+                        "generation_forecast": ["Forecasted Load", "Solar_forecast", "Wind Onshore_forecast", "Wind Offshore_forecast"],
+                        "consumption": [c for c in generation.columns if "_consumption" in c],
+                        "energy_prices": ["DAM Price"],
+                        "load": ["Actual Load"],
+                        "cross_border": ["Imports", "Exports"],
+                        "weather": [c for c in weather.drop(columns=["Date", "short_code", "code", "map_code", "zone"]).columns if "_forecast" not in c],
+                        "weather_forecast": [c for c in weather.columns if "_forecast" in c],
+                        "markets": markets.drop(columns=["Date", "index"]).columns
+                        }
+        # 0.2. Get the date list from generation
+        all_dates = generation.drop_duplicates(subset="Date").sort_values(by="Date", ascending=True)["Date"].unique()
+        # 0.3. Get the list of bidding zone
+        all_bidding_zones = generation["zone"].unique()
+
         print("SQL DATA - processing by zone...")
         # 1. Interconnectors - Create Imports and Exports from raw data
-        feature_list = {}
         feature_tensor = []
         for z in generation["zone"].unique():
             # 1.0. Select zones (and drop duplicates on date)
@@ -141,32 +156,22 @@ class TensorService:
             # 1.2. Filter generation by bidding zone + uniform index
             generation_by_zone = generation[generation["zone"] == z].drop_duplicates(subset="Date").reset_index(drop=True)
             generation_by_zone = generation_by_zone.set_index("Date")
-            # 1.2.1. Add the generation to the features list
-            feature_list["generation"] = [c for c in generation_by_zone.columns if "_generation" in c]
-            feature_list["generation_forecast"] = ["Forecasted Load", "Solar_forecast", "Wind Onshore_forecast", "Wind Offshore_forecast"]
-            feature_list["consumption"] = [c for c in generation_by_zone.columns if "_consumption" in c]
-            feature_list["energy_prices"] = ["DAM Price"]
             # 1.3. Insert Exports and Imports into the Generation
             generation_by_zone["Exports"] = out_.sum(axis=1)
             generation_by_zone["Imports"] = in_.sum(axis=1)
-            # 1.3.1. Add the cross-border flows to features list
-            feature_list["cross_border"] = ["Imports", "Exports"]
             # 1.4. Now, filter weather for bidding zone and add it to the general tensor
             weather_by_zone = weather[weather["zone"] == z]
             # 1.4.1. Resample weather (after dropping duplicates)
             weather_by_zone = weather_by_zone.drop_duplicates(subset=["Date"]).reset_index(drop=True)
             weather_by_zone = weather_by_zone.set_index("Date").resample("15min").bfill().ffill()
-            # 1.4.2. Add weather to the features list
-            feature_list["weather"] = [c for c in weather_by_zone.drop(columns=["short_code", "code", "map_code", "zone"]).columns if "_forecast" not in c]
-            feature_list["weather_forecast"] = [c for c in weather_by_zone.columns if "_forecast" in c]
             # 1.4.2. Put it together with generation
             generation_by_zone = pd.concat([generation_by_zone, weather_by_zone], axis=1)
             # 1.5. Add markets (same for every bidding zone)
+            markets = markets.drop_duplicates(subset="Date").reset_index(drop=True)
             generation_by_zone = pd.concat([generation_by_zone, markets.set_index("Date")], axis=1)
-            feature_list["markets"] = markets.drop(columns=["Date"]).columns
             # 1.5.1. Uniform index to the generation one
-            all_dates = generation["Date"].unique()
-            generation_by_zone = generation_by_zone.reindex(index=all_dates)
+            all_dates_bz = generation["Date"].unique()
+            generation_by_zone = generation_by_zone.reindex(index=all_dates_bz)
             generation_by_zone = generation_by_zone.copy().ffill().bfill()
             # 1.6.2. Drop Unnecessary "index" columns if needed
             if "index" in generation_by_zone.columns:
@@ -181,12 +186,23 @@ class TensorService:
         feature_tensor = np.stack(feature_tensor, axis=0)
         print("SQL DATA - tensor created. Resulting shape (bidding zones, observations, features):", feature_tensor.shape)
         # 1.7. Add Details on features
-        print("SQL DATA - generation: " + str(len(feature_list["generation"])) + " features, " +
-              "generation forecast: " + str(len(feature_list["generation_forecast"])) + " features, " +
-              "consumption: " + str(len(feature_list["consumption"])) + " features, " +
-              "cross-border: " + str(len(feature_list["cross_border"])) + " features,\n" +
-              "weather: " + str(len(feature_list["weather"])) + " features, " +
-              "weather forecast: " + str(len(feature_list["weather_forecast"])) + " features, " +
-              "markets: " + str(len(feature_list["markets"])) + " features."
-              )
-        return feature_tensor
+        print("SQL DATA - number of features: generation: " + str(len(feature_list["generation"])) + ", " +
+              "generation forecast: " + str(len(feature_list["generation_forecast"])) + ", " +
+              "consumption: " + str(len(feature_list["consumption"])) + ", " +
+              "cross-border: " + str(len(feature_list["cross_border"])) + ", " +
+              "energy prices: " + str(len(feature_list["energy_prices"])) + ", " +
+              "load: " + str(len(feature_list["load"])) + ", " +
+              "weather: " + str(len(feature_list["weather"])) + ", " +
+              "weather forecast: " + str(len(feature_list["weather_forecast"])) + ", " +
+              "markets: " + str(len(feature_list["markets"])) + ".")
+        # 1.8. Check the features
+        all_features = sum(len(v) for v in feature_list.values())
+        if all_features != feature_tensor.shape[2]:
+            print("WARNING: features available from dict: " + str(all_features) + ", features available from feature tensor: " + str(feature_tensor.shape[2]))
+        # 1.9. Check the dates
+        if len(all_dates) != feature_tensor.shape[1]:
+            print("WARNING: dates available from list: " + str(len(all_dates)) + ", features available from feature tensor: " + str(feature_tensor.shape[1]))
+        else:
+            print("SQL DATA - model observations: (approx.) " + str(round(len(all_dates) / 96, 0)) + " days.")
+
+        return feature_tensor, feature_list, all_dates, all_bidding_zones
