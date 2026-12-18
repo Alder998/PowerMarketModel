@@ -127,15 +127,17 @@ class TensorService:
 
         # 0.1. Add the features to the features list
         feature_list = {"generation": [c for c in generation.columns if "_generation" in c],
-                        "generation_forecast": ["Forecasted Load", "Solar_forecast", "Wind Onshore_forecast", "Wind Offshore_forecast"],
+                        "generation_forecast": ["Solar_forecast", "Wind Onshore_forecast", "Wind Offshore_forecast"],
                         "consumption": [c for c in generation.columns if "_consumption" in c],
                         "energy_prices": ["DAM Price"],
                         "load": ["Actual Load"],
+                        "load_forecast" : ["Forecasted Load"],
                         "cross_border": ["Imports", "Exports"],
-                        "weather": [c for c in weather.drop(columns=["Date", "short_code", "code", "map_code", "zone"]).columns if "_forecast" not in c],
+                        "weather": [c for c in weather.drop(columns=["Date", "short_code", "code", "map_code", "zone", "index"]).columns if "_forecast" not in c],
                         "weather_forecast": [c for c in weather.columns if "_forecast" in c],
-                        "markets": markets.drop(columns=["Date", "index"]).columns
+                        "markets": [c for c in markets.drop(columns=["Date", "index"]).columns]
                         }
+        all_features = [item for values in feature_list.values() for item in values]
         # 0.2. Get the date list from generation
         all_dates = generation.drop_duplicates(subset="Date").sort_values(by="Date", ascending=True)["Date"].unique()
         # 0.3. Get the list of bidding zone
@@ -178,8 +180,11 @@ class TensorService:
                 generation_by_zone = generation_by_zone.drop(columns="index")
             # 1.6.3. Drop the area-specific identification columns (useless for model training)
             generation_by_zone = generation_by_zone.drop(columns=['zone', 'short_code', 'code', 'map_code'])
-            # 1.6.4. Sort by Date
+            # 1.6.4. Sort by Date + order the columns
             generation_by_zone = generation_by_zone.sort_values(by="Date", ascending=True)
+            generation_by_zone = generation_by_zone[all_features]
+            # 1.6.5. Get the columns list to check the features
+            all_columns = [i for i in generation_by_zone.columns]
             # 1.6. Append
             feature_tensor.append(np.array(generation_by_zone.dropna()))
         print("SQL DATA - stacking...")
@@ -192,13 +197,17 @@ class TensorService:
               "cross-border: " + str(len(feature_list["cross_border"])) + ", " +
               "energy prices: " + str(len(feature_list["energy_prices"])) + ", " +
               "load: " + str(len(feature_list["load"])) + ", " +
+              "forecasted load: " + str(len(feature_list["load_forecast"])) + ", " +
               "weather: " + str(len(feature_list["weather"])) + ", " +
               "weather forecast: " + str(len(feature_list["weather_forecast"])) + ", " +
               "markets: " + str(len(feature_list["markets"])) + ".")
         # 1.8. Check the features
-        all_features = sum(len(v) for v in feature_list.values())
-        if all_features != feature_tensor.shape[2]:
-            print("WARNING: features available from dict: " + str(all_features) + ", features available from feature tensor: " + str(feature_tensor.shape[2]))
+        if len(all_features) > len(all_columns):
+            missing_col_present_dict = [x for x in all_features if x not in all_columns]
+            print("WARNING: the feature(s):", missing_col_present_dict, "is/are present in feature dict, not present in columns.")
+        elif len(all_features) < len(all_columns):
+            missing_dict_present_col = [x for x in all_columns if x not in all_features]
+            print("WARNING: the feature(s):", missing_dict_present_col, "is/are present in the dataset columns, not present in the feature list.")
         # 1.9. Check the dates
         if len(all_dates) != feature_tensor.shape[1]:
             print("WARNING: dates available from list: " + str(len(all_dates)) + ", features available from feature tensor: " + str(feature_tensor.shape[1]))
