@@ -5,6 +5,7 @@ Module to handle tensors from tabular data
 from DataModule import DataModule as data
 import numpy as np
 import pandas as pd
+from sklearn.preprocessing import StandardScaler
 
 class TensorService:
 
@@ -115,8 +116,22 @@ class TensorService:
 
         return entsoe_data_clean
 
-    """Function to read data from SQL"""
-    def read_source (self):
+    """Function to standardize the features"""
+    def standardize_features (self, array):
+
+        # 0. start with array shape: (BZ, OBS, FEATURES)
+        scaler = StandardScaler()
+        # 1. Flatten all dimensions except the one you need to standardize (scikit-learn require 2-dim)
+        array_reshaped = array.reshape(-1, array.shape[2])
+        # 2. Standardize
+        array_scaled = scaler.fit_transform(array_reshaped)
+        # 3. Put the array into the original shape
+        array_scaled = array_scaled.reshape(40, 5953, 64)
+
+        return array_scaled, scaler
+
+    """Function to read data from SQL and make it array"""
+    def make_array_from_sql (self):
 
         # 0. Load from SQL
         print("SQL DATA - reading interconnectors, generation, weather, markets...")
@@ -215,3 +230,28 @@ class TensorService:
             print("SQL DATA - model observations: (approx.) " + str(round(len(all_dates) / 96, 0)) + " days.")
 
         return feature_tensor, feature_list, all_dates, all_bidding_zones
+
+    """Function to apply train-test split"""
+    def train_test_split (self, array, train_size=0.7):
+
+        # 0. Start from array with shape (BZ, OBS, FEATURES)
+        # 1. Take the first N time steps as train
+        obs_train = int(array.shape[1] * train_size)
+        train_set = array[:, :obs_train, :]
+        test_set = array[:, obs_train:, :]
+        print("TRAIN-TEST SPLIT - train size:", train_set.shape, ", test size:", test_set.shape, "test size (approx.): " + str(round((test_set.shape[1]/array.shape[1])*100, 1)) + " % of total obs.")
+
+        return train_set, test_set
+
+    """Wrapper function -> load + make array + train-test split + standardize features"""
+    def get_data (self, train_size=0.7, horizon=192):
+
+        # 1. Make array from SQL (data integrity, all-data joins, feature classification)
+        feature_tensor, feature_list, all_dates, all_bidding_zones = self.make_array_from_sql()
+
+        # 2. Train-test split
+        train_set, test_set = self.train_test_split(array=feature_tensor, train_size=train_size)
+
+        # 3. Divide train and test set in horizon batch
+
+        return 0
