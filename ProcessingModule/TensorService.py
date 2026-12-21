@@ -117,16 +117,16 @@ class TensorService:
         return entsoe_data_clean
 
     """Function to standardize the features"""
-    def standardize_features (self, array):
+    def standardize_features (self, array, feature_dimension):
 
         # 0. start with array shape: (BZ, OBS, FEATURES)
         scaler = StandardScaler()
         # 1. Flatten all dimensions except the one you need to standardize (scikit-learn require 2-dim)
-        array_reshaped = array.reshape(-1, array.shape[2])
+        array_reshaped = array.reshape(-1, feature_dimension)
         # 2. Standardize
         array_scaled = scaler.fit_transform(array_reshaped)
         # 3. Put the array into the original shape
-        array_scaled = array_scaled.reshape(40, 5953, 64)
+        array_scaled = array_scaled.reshape(array.shape)
 
         return array_scaled, scaler
 
@@ -243,6 +243,19 @@ class TensorService:
 
         return train_set, test_set
 
+    """Function to make batch-horizon"""
+    def make_batch_lookback (self, array, horizon):
+
+        # 0. Start from train-test -> shape (BZ, OBS, FEATURES)
+        # 0.1. define the number of batch
+        n_batch = array.shape[1] // horizon
+        # 1. Make batch with fixed time horizon
+        array_batch_horizon = np.stack([array[:, horizon*b : horizon*(b+1), :] for b in range(n_batch)], axis=0)
+        # 2. Reshape from (Batch, BZ, horizon, features) to (BZ, batch, horizon, features)
+        array_batch_horizon = array_batch_horizon.transpose(1, 0, 2, 3)
+
+        return array_batch_horizon
+
     """Wrapper function -> load + make array + train-test split + standardize features"""
     def get_data (self, train_size=0.7, horizon=192):
 
@@ -253,5 +266,13 @@ class TensorService:
         train_set, test_set = self.train_test_split(array=feature_tensor, train_size=train_size)
 
         # 3. Divide train and test set in horizon batch
+        train_set = self.make_batch_lookback(array=train_set, horizon=horizon)
+        test_set = self.make_batch_lookback(array=test_set, horizon=horizon)
+        print("BATCH-HORIZON - (bidding zone, batch, horizon, features) train set shape:", train_set.shape, ", test set shape:", test_set.shape)
 
-        return 0
+        # 4. Standardize the features
+        train_set, train_scaler = self.standardize_features(array=train_set, feature_dimension=3)
+        test_set, test_scaler = self.standardize_features(array=test_set, feature_dimension=3)
+        print("SCALER - features standardized correctly.")
+
+        return train_set, test_set, train_scaler, test_scaler, feature_list, all_dates, all_bidding_zones
