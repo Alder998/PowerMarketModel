@@ -147,7 +147,7 @@ class TensorService:
         return array_scaled, prediction_scaler
 
     """Function to read data from SQL and make it array"""
-    def make_array_from_sql (self):
+    def make_array_from_sql (self, bidding_zones="all"):
 
         # 0. Load from SQL
         print("SQL DATA - reading interconnectors, generation, weather, markets...")
@@ -155,6 +155,9 @@ class TensorService:
         generation = self.aggregateENTSOEGenerationData()
         weather = data.DataModule().loadDataFromTable(tableName="hourly_weather", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
         markets = data.DataModule().loadDataFromTable(tableName="public_commodity_markets", start_date=self.start_date, end_date=self.end_date, date_col=self.date_col)
+
+        if bidding_zones != "all":
+            generation = generation[generation["zone"].isin(bidding_zones)].reset_index(drop=True)
 
         # 0.1. Add the features to the features list
         feature_list = {"generation": [c for c in generation.columns if "_generation" in c],
@@ -285,15 +288,15 @@ class TensorService:
             prediction_features_dict.update(feature_list[category])
         indices = list(prediction_features_dict.keys())
         pred_values = list(prediction_features_dict.values())
-        array_batch_horizon_prediction = array_batch_horizon[:, :, :-prediction_horizon, indices]
+        array_batch_horizon_prediction = array_batch_horizon[:, :, :prediction_horizon, indices]
 
         return array_batch_horizon, array_batch_horizon_prediction, pred_values
 
     """Wrapper function -> load + make array + train-test split + standardize features"""
-    def get_data (self, train_size=0.7, lb_horizon=192, prediction_horizon=192, stride=1):
+    def get_data (self, train_size=0.7, lb_horizon=192, prediction_horizon=192, stride=1, bidding_zones="all"):
 
         # 1. Make array from SQL (data integrity, all-data joins, feature classification)
-        feature_tensor, feature_list, all_dates, all_bidding_zones = self.make_array_from_sql()
+        feature_tensor, feature_list, all_dates, all_bidding_zones = self.make_array_from_sql(bidding_zones=bidding_zones)
 
         # 2. Train-test split
         train_set, test_set = self.train_test_split(array=feature_tensor, train_size=train_size)
