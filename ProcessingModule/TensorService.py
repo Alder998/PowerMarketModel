@@ -288,7 +288,9 @@ class TensorService:
             prediction_features_dict.update(feature_list[category])
         indices = list(prediction_features_dict.keys())
         pred_values = list(prediction_features_dict.values())
-        array_batch_horizon_prediction = array_batch_horizon[:, :, :prediction_horizon, indices]
+        # 3.1. Create the array for prediction, independently
+        array_batch_horizon_prediction = np.stack([array[:,b * stride + lb_horizon:b * stride + lb_horizon + prediction_horizon,:][:, :, indices] for b in range(lb_window)], axis=0)
+        array_batch_horizon_prediction = array_batch_horizon_prediction.transpose(1, 0, 2, 3)
 
         return array_batch_horizon, array_batch_horizon_prediction, pred_values
 

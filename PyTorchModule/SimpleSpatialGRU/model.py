@@ -2,12 +2,6 @@
 import keras
 from keras import layers
 
-N_ZONES = 40
-INPUT_STEPS = 192
-OUTPUT_STEPS = 96
-N_FEATURES = 64
-N_TARGETS = 28
-
 class model:
     def __init__(self, n_zones, lookback_horizon, prediction_horizon, features, targets):
         self.n_zones = n_zones
@@ -17,12 +11,12 @@ class model:
         self.targets = targets
         pass
 
-    def build_model(self):
+    def build_model(self, LSTM_layers=32, GRU_layers=32):
 
         inputs = keras.Input(shape=(self.n_zones, self.lookback_horizon, self.features))
 
         # 1. Temporal encoder - every zone is processed independently
-        x = layers.TimeDistributed(layers.LSTM(64))(inputs)
+        x = layers.TimeDistributed(layers.LSTM(LSTM_layers))(inputs)
 
         # 2. Spatial mixing - Put the zones on last dimension
         x = layers.Permute((2, 1))(x)
@@ -35,7 +29,7 @@ class model:
 
         # 5. Temporal decoder - Adapt to the prediction head
         x = layers.TimeDistributed(layers.RepeatVector(self.prediction_horizon))(x)
-        x = layers.TimeDistributed(layers.GRU(64,return_sequences=True))(x)
+        x = layers.TimeDistributed(layers.GRU(GRU_layers, return_sequences=True))(x)
 
         # 6. Create the prediction head with a Dense layer
         outputs = layers.Dense(self.targets)(x)
