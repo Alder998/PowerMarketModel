@@ -117,7 +117,7 @@ class TensorService:
         return entsoe_data_clean
 
     """Function to standardize the features"""
-    def standardize_features (self, array, n_features, feature_list):
+    def standardize_features (self, array, n_features, feature_list, prediction_categories=["generation", "consumption", "energy_prices", "load", "cross_border"]):
 
         # 0. start with array shape: (BZ, OBS, FEATURES)
         scaler = StandardScaler()
@@ -129,7 +129,7 @@ class TensorService:
         array_scaled = array_scaled.reshape(array.shape)
         # 4. Create the prediction scaler, with all the prediction features
         # 4.1. Isolate the features to be predicted
-        categories = ["generation", "consumption", "energy_prices", "load", "cross_border"]
+        categories = prediction_categories
         prediction_features_dict = {}
         for category in categories:
             prediction_features_dict.update(feature_list[category])
@@ -271,7 +271,7 @@ class TensorService:
         return train_set, test_set
 
     """Function to make batch-horizon"""
-    def make_batch_lookback (self, array, lb_horizon, prediction_horizon, stride, feature_list):
+    def make_batch_lookback (self, array, lb_horizon, prediction_horizon, stride, feature_list, prediction_categories=["generation", "consumption", "energy_prices", "load", "cross_border"]):
 
         # 0. Start from train-test -> shape (BZ, OBS, FEATURES)
         # 0.1. The objective is to create X and Y, that are lookback period (for training) and prediction horizon (for prediction)
@@ -282,7 +282,7 @@ class TensorService:
         # 2. Reshape from (Batch, BZ, horizon, features) to (BZ, batch, horizon, features)
         array_batch_horizon = array_batch_horizon.transpose(1, 0, 2, 3)
         # 3. Isolate the features to predict from feature list
-        categories = ["generation", "consumption", "energy_prices", "load", "cross_border"]
+        categories = prediction_categories
         prediction_features_dict = {}
         for category in categories:
             prediction_features_dict.update(feature_list[category])
@@ -295,7 +295,7 @@ class TensorService:
         return array_batch_horizon, array_batch_horizon_prediction, pred_values
 
     """Wrapper function -> load + make array + train-test split + standardize features"""
-    def get_data (self, train_size=0.7, lb_horizon=192, prediction_horizon=192, stride=1, bidding_zones="all"):
+    def get_data (self, train_size=0.7, lb_horizon=192, prediction_horizon=192, stride=1, bidding_zones="all", prediction_categories=["generation", "consumption", "energy_prices", "load", "cross_border"]):
 
         # 1. Make array from SQL (data integrity, all-data joins, feature classification)
         feature_tensor, feature_list, all_dates, all_bidding_zones = self.make_array_from_sql(bidding_zones=bidding_zones)
@@ -304,8 +304,8 @@ class TensorService:
         train_set, test_set = self.train_test_split(array=feature_tensor, train_size=train_size)
 
         # 3. Standardize the features
-        train_set, train_scaler = self.standardize_features(array=train_set, n_features=train_set.shape[2], feature_list=feature_list)
-        test_set, test_scaler = self.standardize_features(array=test_set, n_features=train_set.shape[2], feature_list=feature_list)
+        train_set, train_scaler = self.standardize_features(array=train_set, n_features=train_set.shape[2], feature_list=feature_list, prediction_categories=prediction_categories)
+        test_set, test_scaler = self.standardize_features(array=test_set, n_features=train_set.shape[2], feature_list=feature_list, prediction_categories=prediction_categories)
         print("SCALER - features standardized correctly.")
 
         # 3. Divide train and test set in horizon batch
@@ -313,17 +313,25 @@ class TensorService:
                                                                           lb_horizon=lb_horizon,
                                                                           prediction_horizon=prediction_horizon,
                                                                           stride=stride,
-                                                                          feature_list=feature_list)
+                                                                          feature_list=feature_list,
+                                                                          prediction_categories=prediction_categories)
         test_set, test_set_pred, pred_values = self.make_batch_lookback(array=test_set,
                                                                         lb_horizon=lb_horizon,
                                                                         prediction_horizon=prediction_horizon,
                                                                         stride=stride,
-                                                                        feature_list=feature_list)
+                                                                        feature_list=feature_list,
+                                                                        prediction_categories=prediction_categories)
         # 3.1. Reshape
         train_set = np.transpose(train_set, (1, 0, 2, 3))
         train_set_pred = np.transpose(train_set_pred, (1, 0, 2, 3))
         test_set = np.transpose(test_set, (1, 0, 2, 3))
         test_set_pred = np.transpose(test_set_pred, (1, 0, 2, 3))
+
+        # 3.2. Reduce to float32
+        train_set = train_set.astype(np.float32)
+        train_set_pred = train_set_pred.astype(np.float32)
+        test_set = test_set.astype(np.float32)
+        test_set_pred = test_set_pred.astype(np.float32)
 
         print("BATCH-HORIZON - (bidding zone, (time-overlapping) batch, horizon, features) train set shape:", train_set.shape, ", test set shape:", test_set.shape)
         print("BATCH-HORIZON - (bidding zone, (time-overlapping) batch, horizon, features to predict) prediction train set shape:", train_set_pred.shape, ", prediction test set shape:", test_set_pred.shape)
